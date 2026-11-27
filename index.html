@@ -221,6 +221,20 @@ main{padding-left:10px;padding-right:10px}
 .lgd{display:inline}.lgd summary{display:inline;color:#1a6ff0;cursor:pointer;list-style:none}.lgd summary::-webkit-details-marker{display:none}
 .lgd[open] summary{display:block;margin-top:8px}.lgd div{text-align:left;margin-top:8px;padding:10px 12px;background:#f5f6f8;border-radius:8px;color:#4d5a70}
 @media(max-width:860px){.lg{padding:0;background:#fff;align-items:flex-start}.lgc{grid-template-columns:1fr;min-height:100vh;padding:0;border-radius:0;box-shadow:none}.lgl{display:none}.lgf{padding:40px 22px}}
+
+/* AttendanceGuard role-aware helper chatbot (local prototype) */
+.ag-chat-launch{position:fixed;right:16px;bottom:86px;z-index:30;border:0;border-radius:999px;background:var(--accent);color:var(--accent-ink);box-shadow:0 5px 18px #0003;padding:13px 17px;font-weight:700}
+.ag-chat-panel{position:fixed;right:12px;bottom:145px;width:min(370px,calc(100vw - 24px));height:min(500px,calc(100dvh - 190px));z-index:31;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 36px #0004;display:flex;flex-direction:column;overflow:hidden}
+.ag-chat-head{padding:13px 15px;background:var(--accent);color:var(--accent-ink);display:flex;justify-content:space-between;align-items:center}
+.ag-chat-head small{display:block;opacity:.82;font-weight:400}.ag-chat-close{background:transparent;color:inherit;margin:0;padding:4px 8px;font-size:1.2rem}
+.ag-chat-log{padding:12px;overflow:auto;flex:1;display:flex;flex-direction:column;gap:9px}
+.ag-chat-msg{max-width:90%;padding:10px 12px;border-radius:12px;background:var(--track);white-space:pre-wrap;font-size:.88rem;overflow-wrap:anywhere}
+.ag-chat-msg.user{align-self:flex-end;background:var(--accent);color:var(--accent-ink)}
+.ag-chat-quick{display:flex;gap:6px;flex-wrap:wrap;padding:0 10px 9px}.ag-chat-quick button{font-size:.75rem;padding:7px 9px;margin:0;background:transparent;color:var(--accent);border:1px solid var(--line)}
+.ag-chat-form{display:flex;gap:7px;padding:10px;border-top:1px solid var(--line)}.ag-chat-form input{min-width:0;flex:1}.ag-chat-form button{margin:0;padding:9px 13px}
+.ag-chat-note{padding:0 12px 9px;font-size:.68rem;color:var(--muted)}
+@media(max-width:480px){.ag-chat-panel{right:8px;bottom:137px;width:calc(100vw - 16px);height:min(480px,calc(100dvh - 180px))}.ag-chat-launch{right:12px;bottom:82px}}
+
 </style>
 </head>
 <body>
@@ -632,11 +646,66 @@ function modal({title,body,save,onSave}){
   return o;
 }
 function logout(){closeModal();sess=null;persist();msg="";landing=true;document.body.classList.remove("in");home()}
+
+let agChatOpen=false;
+let agChatHistory=[{who:'bot',text:'Hi! I am the AttendanceGuard helper. I can explain attendance and guide you around this demo.'}];
+function agChatAnswer(q){
+  const t=String(q||'').toLowerCase();
+  if(/hello|hi\b|hey/.test(t))return 'Hello! Ask me about attendance, the 75% rule, or how to use your role dashboard.';
+  if(/75|percentage|calculate|formula|how.*attendance/.test(t))return 'Attendance % = (Classes attended ÷ Classes held) × 100. Example: 16 attended out of 20 held = 80%. This demo marks below 75% as Below 75%, 75% to under 80% as Close to limit, and 80% or more as Safe.';
+  if(sess.role==='student'){
+    const st=S.students.find(x=>x.roll===sess.id);
+    if(/my attendance|my percentage|overall|attendance/.test(t)){
+      if(!st)return 'I could not find your student profile in this demo.';
+      const parts=subjOf(st.cls).map(([n,c])=>{const k=calc(st,c);return `${n}: ${k.att}/${k.held} attended (${k.pct.toFixed(1)}%)`});
+      return `Your overall attendance is ${overall(st).toFixed(1)}%.\n${parts.join('\n')||'No subject data available yet.'}`;
+    }
+    if(/absent|missed/.test(t))return 'Open the Calendar tab to view dates marked absent. Open Subjects to see each subject percentage.';
+    return 'As a Student, you can view only your own attendance in this demo. Try asking “Show my attendance” or “How is attendance calculated?”';
+  }
+  if(sess.role==='cr'){
+    if(/mark|absent|take attendance|save/.test(t))return 'CR guide: choose the subject and date, enter absent roll numbers (for example 3, 7, 10-12), verify the selected students, then tap “Save this period”.';
+    if(/class|students|attendance|report/.test(t))return `You are signed in as the CR for ${clsName(sess.cls)}. Use the attendance entry screen to record a period and the Previous data table to review saved demo records.`;
+    return 'As a CR, you can record absent students for your assigned class. Try asking “How do I mark absentees?”';
+  }
+  if(sess.role==='faculty'){
+    const sbj=S.subjects.find(x=>x.code===sess.id);const c=sess.cls;const rows=inCls(c).map(s=>({s,k:calc(s,sess.id)}));const low=rows.filter(x=>x.k.pct<75);
+    if(/below|low|shortage|75|risk/.test(t))return `${subName(sess.id)} · ${clsName(c)}: ${low.length} of ${rows.length} students are below 75% in the current local demo data.`;
+    if(/class|summary|average|attendance|report/.test(t)){const avg=rows.length?rows.reduce((a,x)=>a+x.k.pct,0)/rows.length:0;return `Your assigned subject is ${subName(sess.id)}. Class: ${clsName(c)}. Average attendance: ${avg.toFixed(1)}%. Students below 75%: ${low.length}.`}
+    return 'As Faculty, this demo shows your assigned subject and class summary. Try asking “Which students are below 75%?”';
+  }
+  if(sess.role==='admin'){
+    if(/summary|overview|total|how many|students|classes/.test(t))return `Local demo overview: ${S.students.length} students, ${S.classes.length} classes, ${S.subjects.length} subjects, and ${S.recs.length} recorded periods.`;
+    return 'As Admin, use the dashboard tabs to manage classes, subjects, CR accounts, and periods. Try asking “Show system summary”.';
+  }
+  return 'I can help with the 75% attendance rule and the demo dashboard. Please sign in to see role-specific guidance.';
+}
+function mountAGChatbot(){
+  const old=document.getElementById('ag-chat-root');if(old)old.remove();
+  if(!sess)return;
+  const root=document.createElement('div');root.id='ag-chat-root';
+  const launch=document.createElement('button');launch.className='ag-chat-launch';launch.type='button';launch.textContent=agChatOpen?'Close helper':'💬 AttendanceGuard Help';launch.onclick=()=>{agChatOpen=!agChatOpen;mountAGChatbot()};root.appendChild(launch);
+  if(agChatOpen){
+    const panel=document.createElement('section');panel.className='ag-chat-panel';panel.setAttribute('aria-label','AttendanceGuard helper chatbot');
+    panel.innerHTML='<div class="ag-chat-head"><div><b>AttendanceGuard Helper</b><small>Role-aware demo assistant</small></div><button class="ag-chat-close" type="button" aria-label="Close">×</button></div><div class="ag-chat-log" id="ag-chat-log" aria-live="polite"></div><div class="ag-chat-quick"><button type="button" data-q="Show my attendance">My attendance</button><button type="button" data-q="Explain the 75% rule">75% rule</button><button type="button" data-q="How do I use my dashboard?">Dashboard help</button></div><div class="ag-chat-note">Prototype helper · Uses demo data stored in this browser; not connected to an AI service or central database.</div><form class="ag-chat-form" id="ag-chat-form"><input id="ag-chat-input" aria-label="Ask a question" placeholder="Type your question…" autocomplete="off"><button type="submit">Send</button></form>';
+    root.appendChild(panel);
+    panel.querySelector('.ag-chat-close').onclick=()=>{agChatOpen=false;mountAGChatbot()};
+    const log=panel.querySelector('#ag-chat-log');
+    agChatHistory.forEach(m=>{const b=document.createElement('div');b.className='ag-chat-msg'+(m.who==='user'?' user':'');b.textContent=m.text;log.appendChild(b)});
+    const send=q=>{q=String(q||'').trim();if(!q)return;agChatHistory.push({who:'user',text:q},{who:'bot',text:agChatAnswer(q)});if(agChatHistory.length>30)agChatHistory=agChatHistory.slice(-30);mountAGChatbot()};
+    panel.querySelectorAll('[data-q]').forEach(b=>b.onclick=()=>send(b.dataset.q));
+    panel.querySelector('#ag-chat-form').onsubmit=e=>{e.preventDefault();const i=panel.querySelector('#ag-chat-input');const q=i.value;send(q)};
+    log.scrollTop=log.scrollHeight;
+  }
+  document.body.appendChild(root);
+}
+
 function render(){
   document.body.classList.toggle("in",!!sess);
   if(!sess){landing?home():login();return}
   persist();
   ({student,cr,faculty,admin})[sess.role]();
+  mountAGChatbot();
   const o=$("out");if(o)o.onclick=logout;
   if($("rf")){const fix=()=>{if(sess.from&&sess.to&&sess.from>sess.to){const t=sess.from;sess.from=sess.to;sess.to=t}};
     $("rf").onchange=()=>{sess.from=$("rf").value;fix();render()};$("rt").onchange=()=>{sess.to=$("rt").value;fix();render()};
