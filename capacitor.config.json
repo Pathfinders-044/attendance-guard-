@@ -1,0 +1,6 @@
+{
+  "appId": "in.attendanceguard.app",
+  "appName": "AttendanceGuard",
+  "webDir": "www",
+  "bundledWebRuntime": false
+}
